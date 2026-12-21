@@ -1297,6 +1297,29 @@ try {
     }
   });
 
+  await check("an unnumbered outline has its own preview and thumbnail, and Go to uses printed numbers", async () => {
+    const notes = JSON.parse(readFileSync("demo/demo.pdfpc", "utf8"));
+    // Turn the last reveal of slide 3 into a divider with the same PDF label.
+    notes.pages[4].overlay = 0;
+    notes.pages[4].note = "[10s] Section outline";
+    writeFileSync(`${out}/demo.pdfpc`, JSON.stringify(notes));
+    await input.uploadFile(resolve("demo/demo.pdf"), `${out}/demo.pdfpc`);
+    await page.waitForFunction(() => window.pdfpcnic.deck?.slides.length === 9);
+    await press("ArrowRight", "ArrowRight");
+    assert.match(await text("#notes-body"), /^Three reveal/);
+    assert.equal((await text("#next-notes-body")).trim(), "Section outline");
+    await press("Shift+PageDown");
+    assert.equal((await state()).page, 4);
+    assert.equal(await text("#slide-counter"), "—/7");
+    assert.equal(await text("#strip li.current .num"), "—");
+    assert.equal((await text("#notes-body")).trim(), "Section outline");
+    await press("g", "4", "Enter");
+    assert.equal((await state()).page, 5);
+    assert.equal(await text("#slide-counter"), "4/7");
+    await press("End");
+    assert.equal((await state()).page, 8);
+  });
+
   await check("a reload resumes the page, timer, and what the audience was seeing", async () => {
     // The demo deck isn't kept; load it as a user would, then reload.
     await input.uploadFile(resolve("demo/demo.pdf"), resolve("demo/demo.pdfpc"));

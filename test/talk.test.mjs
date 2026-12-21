@@ -32,6 +32,48 @@ test("back steps through reveal steps, then jumps to the previous slide's first 
   assert.equal(talk.nextPage(), 4);
 });
 
+test("a frozen-counter outline has its own preview, notes and timing between slides", () => {
+  const labels = ["1", "1", "2", "2", "2", "3", "4"];
+  const notes = ["[40s] Title", "[51s] Outline", "[20s] Build", "[20s] Build", "", "[9s] Closing", "[30s] Backup"];
+  const pages = labels.map((label, idx) => ({ idx, label, overlay: idx === 3 ? 1 : 0, note: notes[idx] }));
+  const d = deck(labels, { meta: { pages, endSlide: 2, savedSlide: 1 }, outline: [{ title: "Results", page: 4 }] });
+  assert.deepEqual(d.slides, [[0], [1], [2, 3], [4], [5], [6]]);
+  assert.deepEqual(d.pages.map((p) => p.note), ["Title", "Outline", "Build", "Build", "", "Closing", "Backup"]);
+  assert.deepEqual(d.pages.map((p) => p.seconds), [40, 51, 20, null, null, 9, 30]);
+  assert.deepEqual(d.sections, [{ title: "Results", slide: 3 }]);
+  const talk = new Talk(d, undefined, T0);
+  assert.equal(talk.progress(T0, SLACK.time).planned, 120);
+  assert.equal(talk.nextPage(), 1);
+  talk.act("nextSlide");
+  assert.equal(talk.state.page, 1);
+  assert.equal(talk.nextPage(), 3, "preview the final reveal of the next slide");
+  talk.act("toBookmark");
+  assert.equal(talk.state.page, 2);
+  assert.equal(talk.nextPage(), 4, "preview the silent divider after the reveal");
+  talk.act("prev");
+  assert.equal(talk.state.page, 1);
+  talk.act("last");
+  assert.equal(talk.state.page, 5);
+});
+
+test("adding outline boundaries keeps the current page, closing slide and recorded times on resume", () => {
+  const labels = ["1", "1", "2", "3"];
+  const before = new Talk(deck(labels, { meta: { pages: [], endSlide: 1 } }), undefined, T0);
+  before.go(2);
+  before.act("timerStart", T0);
+  const pages = labels.map((label, idx) => ({ idx, label, overlay: 0 }));
+  const d = deck(labels, { meta: { pages, endSlide: 1 } });
+  const after = new Talk(d, before.save(sec(10)), sec(10));
+  assert.equal(after.state.page, 2);
+  assert.equal(after.state.endSlide, 2);
+  assert.deepEqual(after.spentBySlide(sec(10)), [0, 0, 10, 0]);
+  after.act("prev", sec(10));
+  const again = new Talk(d, after.save(sec(15)), sec(15));
+  assert.equal(again.state.page, 1);
+  assert.equal(again.state.endSlide, 2);
+  assert.deepEqual(again.spentBySlide(sec(15)), [0, 5, 10, 0]);
+});
+
 test("a jump can be undone with back and redone with forward", () => {
   const talk = new Talk(deck(["1", "2", "3", "4"]), undefined, T0);
   talk.act("last");

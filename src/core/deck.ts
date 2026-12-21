@@ -61,6 +61,8 @@ export interface Deck {
   pages: Page[];
   /** Page indices of each logical slide. */
   slides: number[][];
+  /** Running slide count at each slide. An unnumbered divider keeps the previous count. */
+  numbers: number[];
   /** Last slide of the talk proper; later ones are backup. */
   endSlide: number;
   savedSlide: number | null;
@@ -75,14 +77,40 @@ export interface Deck {
   warnings: string[];
 }
 
+/** The number to show, or null for a slide on which the counter was frozen. */
+export function slideNumber(deck: Pick<Deck, "numbers">, slide: number): number | null {
+  return deck.numbers[slide] === deck.numbers[slide - 1] ? null : deck.numbers[slide];
+}
+
+/** Refer to unnumbered slides by their PDF page. */
+export function slideRef(deck: Deck, slide: number): string {
+  const number = slideNumber(deck, slide);
+  return number === null ? `page ${deck.slides[slide][0] + 1}` : `slide ${number}`;
+}
+
 /** Puts a PDF's pages, its outline and its `.pdfpc` file together into slides, as pdfpc does. */
 export function buildDeck(name: string, info: PageInfo[], meta: PdfpcFile | null, outline: OutlineEntry[] = []): Deck {
   const n = info.length;
   const label = (i: number) => info[i].label || String(i + 1);
 
-  // Position of each page in its run of equal labels (pdfpc's auto-detected overlay).
+  // Touying can freeze the counter on an outline. The label repeats, but
+  // overlay restarts at zero. Resolve that before locating notes by label.
+  const overlays = new Map<number, number>();
+  for (const p of meta?.pages ?? []) {
+    if (p.idx < n && p.label === label(p.idx) && p.overlay !== undefined) overlays.set(p.idx, p.overlay);
+  }
+  // A bookmark by itself can point into a genuine reveal. Look for links
+  // to several bookmarked pages that also repeat the preceding label.
+  const sections = new Set(outline.map((entry) => entry.page).filter((i) => i > 0 && i < n && label(i) === label(i - 1)));
   const run: number[] = [];
-  for (let i = 0; i < n; i++) run[i] = i > 0 && label(i) === label(i - 1) ? run[i - 1] + 1 : 0;
+  for (let i = 0; i < n; i++) {
+    run[i] = 0;
+    if (i === 0 || label(i) !== label(i - 1)) continue;
+    const overlay = overlays.get(i);
+    if (overlay === 0) continue;
+    if (overlay === undefined && linksToSections(info[i], sections) && !linksToSections(info[i - 1], sections)) continue;
+    run[i] = run[i - 1] + 1;
+  }
 
   const warnings: string[] = [];
   const forced = new Set<number>();
@@ -101,10 +129,10 @@ export function buildDeck(name: string, info: PageInfo[], meta: PdfpcFile | null
   }
   if (unplaced) warnings.push(`${unplaced} pages in the .pdfpc file are past the end of the PDF. Do the two files match?`);
 
-  // Group pages into slides the way pdfpc does: a new label starts a new
-  // slide unless the page is a forced overlay of the one before.
+  // A divider gets a slide of its own for navigation, notes and timing.
   const pages: Page[] = [];
   const slides: number[][] = [];
+  const numbers: number[] = [];
   // pdfpc lets notes embedded in the PDF win over the .pdfpc file.
   const raw = info.map((p, i) => p.note || notes.get(i) || "");
   const read = raw.some(hasLength) ? readNote : readOldNote;
@@ -112,7 +140,10 @@ export function buildDeck(name: string, info: PageInfo[], meta: PdfpcFile | null
   let badTags = new Set<string>();
   let prev: string | null = null;
   for (let i = 0; i < n; i++) {
-    if (slides.length === 0 || (label(i) !== prev && !forced.has(i))) {
+    const divider = i > 0 && run[i] === 0 && label(i) === label(i - 1);
+    if (slides.length === 0 || ((label(i) !== prev || divider) && !forced.has(i))) {
+      const count = numbers.at(-1) ?? 0;
+      numbers.push(label(i) === prev ? count : count + 1);
       slides.push([]);
       said = new Set();
       badTags = new Set();
@@ -124,7 +155,8 @@ export function buildDeck(name: string, info: PageInfo[], meta: PdfpcFile | null
       const bad = badLength(raw[i]);
       if (bad && !badTags.has(bad)) {
         badTags.add(bad);
-        warnings.push(`Slide ${slide + 1}'s note opens with "${bad}", which wasn't read as a length (use [36s], [2m], [1.5min], [1m30s] or [1:30]).`);
+        const where = slideNumber({ numbers }, slide) === null ? `Page ${i + 1}` : `Slide ${numbers[slide]}`;
+        warnings.push(`${where}'s note opens with "${bad}", which wasn't read as a length (use [36s], [2m], [1.5min], [1m30s] or [1:30]).`);
       }
     }
     const counts = seconds !== null && !hidden.has(i) && !said.has(saying);
@@ -146,13 +178,19 @@ export function buildDeck(name: string, info: PageInfo[], meta: PdfpcFile | null
   }
 
   const last = slides.length - 1;
-  const clampSlide = (s: number | undefined) => (s === undefined ? undefined : Math.min(s, last));
+  // The .pdfpc file indexes numbered slides, excluding frozen dividers.
+  const resolveSlide = (s: number | undefined) => {
+    if (s === undefined) return undefined;
+    const slide = numbers.indexOf(s + 1);
+    return slide < 0 ? last : slide;
+  };
   return {
     name,
     pages,
     slides,
-    endSlide: clampSlide(meta?.endSlide) ?? last,
-    savedSlide: clampSlide(meta?.savedSlide) ?? null,
+    numbers,
+    endSlide: resolveSlide(meta?.endSlide) ?? last,
+    savedSlide: resolveSlide(meta?.savedSlide) ?? null,
     duration: meta?.duration ?? 0,
     startTime: meta?.startTime,
     endTime: meta?.endTime,
@@ -161,6 +199,17 @@ export function buildDeck(name: string, info: PageInfo[], meta: PdfpcFile | null
     sections: sectionsOf(outline, pages, slides.length),
     warnings,
   };
+}
+
+/** With only a PDF, look for an outline linking to multiple distinct bookmarks. */
+function linksToSections(page: PageInfo, sections: Set<number>): boolean {
+  let first: number | undefined;
+  for (const { to } of page.links) {
+    if (!("page" in to) || !sections.has(to.page)) continue;
+    if (first !== undefined && first !== to.page) return true;
+    first = to.page;
+  }
+  return false;
 }
 
 /**
@@ -185,11 +234,7 @@ function locate(p: PdfpcPage, n: number, label: (i: number) => string, run: numb
   if (p.label !== undefined) {
     if (p.idx < n && label(p.idx) === p.label && run[p.idx] === overlay) return p.idx;
     for (let i = 0; i < n; i++) {
-      if (label(i) === p.label) {
-        const j = i + overlay;
-        if (j < n && label(j) === p.label) return j;
-        break;
-      }
+      if (label(i) === p.label && run[i] === overlay) return i;
     }
   }
   return p.idx < n ? p.idx : null;

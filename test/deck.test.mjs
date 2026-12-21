@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { buildDeck, slideNumber } from "../src/core/deck.ts";
 import { deck, pdfpc } from "./decks.mjs";
 
 test("pages that share a label are one slide, its reveal steps", () => {
@@ -8,6 +9,29 @@ test("pages that share a label are one slide, its reveal steps", () => {
   assert.equal(d.pages[2].slide, 1);
   assert.equal(d.pages[2].step, 1);
   assert.equal(d.endSlide, 2);
+});
+
+test("an explicit overlay reset starts a new slide even between two sequences of reveals", () => {
+  const labels = ["1", "1", "1", "1", "2"];
+  const pages = labels.map((label, idx) => ({ idx, label, overlay: idx % 2, note: String(idx) }));
+  const d = deck(labels, { meta: { pages } });
+  assert.deepEqual(d.slides, [[0, 1], [2, 3], [4]]);
+  assert.deepEqual(d.pages.map((p) => p.note), ["0", "1", "2", "3", "4"]);
+  assert.deepEqual(d.slides.map((_, i) => slideNumber(d, i)), [1, null, 2]);
+  assert.equal(d.numbers.indexOf(2), 2);
+});
+
+test("without overlay metadata, a new list of links to sections identifies an outline", () => {
+  const outline = [{ title: "Intro", page: 1 }, { title: "Results", page: 4 }];
+  const info = ["1", "1", "2", "2", "2", "3"].map((label, i) => ({
+    label, width: 800, height: 450, note: "",
+    links: (i === 1 || i === 4 ? [1, 4] : [1, 1]).map((page) => ({ to: { page } })),
+  }));
+  const d = buildDeck("talk.pdf", info, null, outline);
+  assert.deepEqual(d.slides, [[0], [1], [2, 3], [4], [5]]);
+  assert.deepEqual(d.numbers, [1, 1, 2, 2, 3]);
+  const meta = { pages: [{ idx: 1, label: "1", overlay: 1 }, { idx: 4, label: "2", overlay: 0, forcedOverlay: true }] };
+  assert.deepEqual(buildDeck("talk.pdf", info, meta, outline).slides, [[0, 1], [2, 3, 4], [5]]);
 });
 
 test("without labels, each page is a slide, labeled by its number", () => {

@@ -3,6 +3,13 @@
 Notable changes to pdfpcnic. Versions follow [Semantic Versioning](https://semver.org/): the keys, the `.pdfpc`
 fields read and the notes' length tags are the interface. Each release attaches the offline file, `pdfpcnic.html`.
 
+## 1.12.1 (2026-12-21)
+
+### Fixed
+
+- **Unnumbered outlines in Touying decks.** When an outline repeats the previous slide's PDF label, pdfpcnic uses the `.pdfpc` overlay reset to give it its own thumbnail, preview, notes and timing. With the PDF alone, pdfpcnic can also recognize outlines that link to multiple unnumbered section dividers.
+- The counter shows a dash on unnumbered slides. **Go to slide**, bookmarks and the end of the talk follow the deck's numbering.
+
 ## 1.12.0 (2026-11-22)
 
 ### Changed

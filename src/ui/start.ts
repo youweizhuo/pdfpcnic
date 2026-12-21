@@ -184,7 +184,7 @@ export async function start(platform: Platform): Promise<void> {
     if (ready && ready.prepared.pdf !== p.pdf) void ready.prepared.pdf.close();
     ready = { prepared: p, options };
     const { source, deck } = p;
-    const n = deck.slides.length;
+    const n = deck.numbers.at(-1) ?? 0;
     $("ready-name").textContent =
       (source.pdfpc ? `${source.pdf.name} + ${source.pdfpc.name}` : source.pdf.name) + (p.other ? `, compared with ${p.other.name}` : "");
     $("ready-info").textContent = `${n} slide${n === 1 ? "" : "s"}` + (deck.duration ? ` · ${deck.duration} min` : "");
@@ -238,7 +238,7 @@ export async function start(platform: Platform): Promise<void> {
             saved: {
               ...saved,
               page: Math.min(saved.page, prepared.deck.pages.length - 1),
-              endSlide: prepared.deck.endSlide !== p.deck.endSlide ? prepared.deck.endSlide : saved.endSlide,
+              endSlide: prepared.deck.endSlide !== p.deck.endSlide ? undefined : saved.endSlide,
             },
             keep: p.track,
             track: p.track,

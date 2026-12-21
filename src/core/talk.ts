@@ -2,7 +2,7 @@
 // its plan. Nothing here draws: the presenter page shows it (ui/presenter.ts),
 // and the same rules hold wherever pdfpcnic runs.
 
-import type { Deck, LinkTarget } from "./deck.ts";
+import { slideRef, type Deck, type LinkTarget } from "./deck.ts";
 import type { TalkAction } from "./keys.ts";
 import { grade, layOut, slideLength, type Grade, type Plan, type Slack } from "./pace.ts";
 import * as T from "./timer.ts";
@@ -37,6 +37,8 @@ export interface SavedSession {
   black?: boolean;
   frozen?: number | null;
   endSlide?: number;
+  /** First PDF pages when the slide indices include unnumbered dividers. */
+  slideStarts?: number[];
   bookmark?: number | null;
   /** Seconds spent on each planned window, by the presenter's keys. */
   spent?: Record<string, number>;
@@ -100,6 +102,15 @@ export class Talk {
     this.deck = deck;
     const from = resumes(saved, deck.name, now) && saved.page < deck.pages.length ? saved : undefined;
     const frozen = from?.frozen ?? -1;
+    // Older sessions grouped dividers with the preceding numbered slide.
+    // Loading a .pdfpc mid-talk can also change which pages start slides.
+    const restoreSlide = (index: number) => {
+      const page = from?.slideStarts?.[index];
+      if (page !== undefined) return deck.pages[page]?.slide ?? index;
+      if (deck.numbers.at(-1) === deck.slides.length) return index;
+      const slide = deck.numbers.indexOf(index + 1);
+      return slide < 0 ? index : slide;
+    };
     this.state = {
       page: from?.page ?? 0,
       frozen: Number.isInteger(frozen) && frozen >= 0 && frozen < deck.pages.length ? frozen : null,
@@ -107,7 +118,7 @@ export class Talk {
       laser: false,
       laserAt: null,
       timer: from?.timer ?? T.freshTimer(),
-      endSlide: Math.min(from?.endSlide ?? deck.endSlide, deck.slides.length - 1),
+      endSlide: from?.endSlide === undefined ? deck.endSlide : Math.min(restoreSlide(from.endSlide), deck.slides.length - 1),
       bookmark: from?.bookmark ?? (deck.savedSlide === null ? null : deck.slides[deck.savedSlide][0]),
       back: [],
       forward: [],
@@ -115,7 +126,7 @@ export class Talk {
     this.replan();
     if (from?.spent) {
       for (const [raw, seconds] of Object.entries(from.spent)) {
-        const key = this.migrateKey(raw);
+        const key = this.migrateKey(raw.replace(/^\d+/, (index) => String(restoreSlide(Number(index)))));
         this.spent.set(key, (this.spent.get(key) ?? 0) + seconds);
       }
     }
@@ -211,7 +222,8 @@ export class Talk {
       case "next10":
       case "prev10": {
         const dir = action === "next10" ? 1 : -1;
-        let target = Math.max(0, Math.min(d.slides.length - 1, slide + 10 * dir));
+        const number = Math.max(1, Math.min(d.numbers.at(-1)!, d.numbers[slide] + 10 * dir));
+        let target = d.numbers.indexOf(number);
         // A hidden slide is passed over, as stepping does.
         if (!this.slideVisible(target)) target = this.slideFrom(target, dir) ?? this.slideFrom(target, dir === 1 ? -1 : 1) ?? slide;
         return this.go(this.firstOf(target), true, now);
@@ -236,7 +248,7 @@ export class Talk {
       }
       case "bookmark":
         s.bookmark = s.page;
-        return `Bookmarked slide ${slide + 1}. Shift+M returns here.`;
+        return `Bookmarked ${slideRef(d, slide)}. Shift+M returns here.`;
       case "toBookmark":
         if (s.bookmark !== null) this.go(s.bookmark, true, now);
         return;
@@ -274,7 +286,7 @@ export class Talk {
       case "endSlide":
         s.endSlide = slide;
         this.replan();
-        return `Slide ${slide + 1} is now the end slide; later ones count as backup.`;
+        return `The talk now ends on ${slideRef(d, slide)}. Later slides count as backup.`;
     }
   }
 
@@ -398,6 +410,7 @@ export class Talk {
     return {
       pdfName: this.deck.name, page: s.page, timer: s.timer, black: s.black, frozen: s.frozen,
       endSlide: s.endSlide, bookmark: s.bookmark, spent: Object.fromEntries(spent), savedAt: now,
+      ...(this.deck.numbers.at(-1) !== this.deck.slides.length ? { slideStarts: this.deck.slides.map((own) => own[0]) } : {}),
     };
   }
 

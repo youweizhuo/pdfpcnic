@@ -51,10 +51,10 @@ export function runFile(deck: Deck, endSlide: number, spent: number[], byPage = 
   const firstVisible = new Set(
     deck.slides.map((own) => own.find((p) => !deck.pages[p].hidden)).filter((p): p is number => p !== undefined),
   );
-  // Each page as pdfpc names it: by its label, and its place among the pages with that label.
+  // A frozen-counter slide starts again at overlay zero even though its label repeats.
   let overlay = 0;
   const pages = deck.pages.map((p, i) => {
-    overlay = i > 0 && deck.pages[i - 1].label === p.label ? overlay + 1 : 0;
+    overlay = p.step > 0 && deck.pages[i - 1].label === p.label ? overlay + 1 : 0;
     const seconds = p.hidden ? 0 : byPage ? Math.round(spent[i] ?? 0) : firstVisible.has(i) ? Math.round(spent[p.slide] ?? 0) : 0;
     const note = seconds ? `[${seconds}s]` : "";
     return JSON.stringify({
@@ -66,7 +66,7 @@ export function runFile(deck: Deck, endSlide: number, spent: number[], byPage = 
       ...(note ? { note } : {}),
     });
   });
-  const head = { pdfpcFormat: 2, ...(deck.duration ? { duration: deck.duration } : {}), endSlide };
+  const head = { pdfpcFormat: 2, ...(deck.duration ? { duration: deck.duration } : {}), endSlide: deck.numbers[endSlide] - 1 };
   const fields = Object.entries(head).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
   return `{\n${fields.join("\n")}\n  "pages": [\n${pages.map((p) => `    ${p}`).join(",\n")}\n  ]\n}\n`;
 }

@@ -100,6 +100,19 @@ test("the run file is named for the PDF and when it was saved", () => {
   assert.equal(runName("talk.pdf", new Date(2026, 9, 28, 14, 5)), "talk-20261028-1405.pdfpc");
 });
 
+test("a saved run keeps unnumbered outlines, reveal steps and the last numbered slide", () => {
+  const labels = ["1", "1", "1", "2", "3"];
+  const pages = labels.map((label, idx) => ({ idx, label, overlay: idx === 1 ? 1 : 0 }));
+  const d = deck(labels, { meta: { pages, endSlide: 1 } });
+  const file = parsePdfpc(runFile(d, d.endSlide, [20, 10, 5, 30, 0], true));
+  assert.deepEqual(file.pages.map((p) => p.overlay), [0, 1, 0, 0, 0]);
+  assert.equal(file.endSlide, 1);
+  const again = deck(labels, { meta: file });
+  assert.deepEqual(again.slides, [[0, 1], [2], [3], [4]]);
+  assert.equal(again.endSlide, 2);
+  assert.deepEqual(plansOf("run", otherPages(d, file), d, d.endSlide).lengths, [30, 5, 30, 0]);
+});
+
 test("a word diff of two notes: what each has that the other doesn't, Chinese by the character", () => {
   assert.deepEqual(
     words("Don't stop — it's 2.5 x").map((w) => w.word),

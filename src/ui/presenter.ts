@@ -3,7 +3,7 @@
 // the platform's windows: its own and the audience's.
 
 import { runFile, runName } from "../core/compare.ts";
-import type { Deck, LinkTarget } from "../core/deck.ts";
+import { slideNumber, slideRef, type Deck, type LinkTarget } from "../core/deck.ts";
 import { audienceReady, guideLine } from "../core/guide.ts";
 import { actionFor, isIgnored, isTalkAction, type Action } from "../core/keys.ts";
 import { mark, span } from "../core/pace.ts";
@@ -153,7 +153,7 @@ export class Presenter {
             { tone: "warn" },
           );
         } else if (action === "bookmark") {
-          toast([`Bookmarked slide ${this.talk.slide + 1}. `, { key: "⇧M" }, " returns here."]);
+          toast([`Bookmarked ${slideRef(this.deck, this.talk.slide)}. `, { key: "⇧M" }, " returns here."]);
         } else {
           toast(said, action === "timerReset" ? 2500 : 4500);
         }
@@ -412,18 +412,18 @@ export class Presenter {
     const room = t.audience;
 
     this.current.show(s.page);
-    const slideNum = here.slide + 1;
-    const totalPlanned = s.endSlide + 1;
-    const totalSlides = d.slides.length;
+    const slideNum = slideNumber(d, here.slide);
+    const totalPlanned = d.numbers[s.endSlide];
+    const totalSlides = d.numbers.at(-1)!;
     const steps = d.slides[here.slide];
     const stepNum = steps.length > 1 ? steps.indexOf(s.page) + 1 : 0;
     const backup = here.slide > s.endSlide;
-    const counterKey = `${slideNum}/${backup ? totalSlides : totalPlanned}/${stepNum}/${steps.length}/${backup}`;
+    const counterKey = `${s.page}/${slideNum}/${totalPlanned}/${totalSlides}/${stepNum}/${steps.length}/${backup}`;
     const counter = $("slide-counter");
     if (counter.dataset.key !== counterKey) {
       counter.dataset.key = counterKey;
       const num = el("span", "slide-num");
-      num.append(el("span", "slide-cur", String(slideNum)), `/${backup ? totalSlides : totalPlanned}`);
+      num.append(el("span", "slide-cur", String(slideNum ?? "—")), `/${backup ? totalSlides : totalPlanned}`);
       const parts: Array<Node | string> = [num];
       if (stepNum) {
         if (steps.length <= 6) {
@@ -437,11 +437,10 @@ export class Presenter {
       }
       if (backup) parts.push(el("span", "backup-tag", "backup"));
       counter.replaceChildren(...parts);
-      counter.title = backup
-        ? `Backup slide ${slideNum - totalPlanned} of ${totalSlides - totalPlanned} (slide ${slideNum} of ${totalSlides})`
-        : totalPlanned < totalSlides
-          ? `Slide ${slideNum} of ${totalPlanned} planned (${totalSlides} total)`
-          : `Slide ${slideNum} of ${totalSlides}`;
+      if (slideNum === null) counter.title = `Unnumbered slide on PDF page ${s.page + 1}`;
+      else if (backup) counter.title = `Backup slide ${slideNum - totalPlanned} of ${totalSlides - totalPlanned} (slide ${slideNum} of ${totalSlides})`;
+      else if (totalPlanned < totalSlides) counter.title = `Slide ${slideNum} of ${totalPlanned} planned (${totalSlides} total)`;
+      else counter.title = `Slide ${slideNum} of ${totalSlides}`;
     }
     const next = t.nextPage();
     const shown = this.preview ?? next;
@@ -497,16 +496,16 @@ export class Presenter {
     const card = $("audience-state");
     card.hidden = !s.black && frozen === null;
     card.className = `audience-state ${s.black ? "black" : "frozen"}`;
-    card.querySelector("strong")!.textContent = s.black ? "Screen black" : `Frozen on slide ${frozen! + 1}`;
+    card.querySelector("strong")!.textContent = s.black ? "Screen black" : `Frozen on ${slideRef(d, frozen ?? here.slide)}`;
     const audienceHint = card.querySelector("span")!;
     if (s.black) {
       audienceHint.replaceChildren(
-        ...renderInline(["Click ", { button: "Black" }, " ", { key: "b" }, ` for slide ${(frozen ?? here.slide) + 1}${frozen === null ? "" : " (frozen)"}`]),
+        ...renderInline(["Click ", { button: "Black" }, " ", { key: "b" }, ` for ${slideRef(d, frozen ?? here.slide)}${frozen === null ? "" : " (frozen)"}`]),
       );
     } else if (frozen === here.slide) {
       audienceHint.replaceChildren(...renderInline(["Click ", { button: "Freeze" }, " ", { key: "f" }, " to unfreeze"]));
     } else {
-      audienceHint.replaceChildren(...renderInline(["Click ", { button: "Freeze" }, " ", { key: "f" }, ` for slide ${here.slide + 1}`]));
+      audienceHint.replaceChildren(...renderInline(["Click ", { button: "Freeze" }, " ", { key: "f" }, ` for ${slideRef(d, here.slide)}`]));
     }
 
     const status = this.audience.status;
@@ -899,7 +898,7 @@ export class Presenter {
       const li = el("li");
       li.classList.toggle("hidden", !t.slideVisible(slide));
       const thumb = this.thumb(t.lastOf(slide));
-      li.append(el("span", "num", String(slide + 1)), thumb.canvas, (this.thumbLines.strip[slide] = el("i", "cmp")));
+      li.append(el("span", "num", String(slideNumber(this.deck, slide) ?? "—")), thumb.canvas, (this.thumbLines.strip[slide] = el("i", "cmp")));
       li.addEventListener("click", () => (this.showPreview(null), this.go(t.firstOf(slide))));
       this.stripItems[slide] = li;
       items.push([li, thumb]);
@@ -1006,14 +1005,13 @@ export class Presenter {
       const thumb = this.thumb(t.lastOf(slide));
       const cap = el("span", "cap");
       const detail = [pages.length > 1 ? `${pages.length} steps` : "", t.slideVisible(slide) ? "" : "hidden"].filter(Boolean).join(" · ");
-      cap.append(
-        el("span", "", String(slide + 1)),
-        el("span", "", detail),
-      );
+      const number = slideNumber(this.deck, slide);
+      cap.append(el("span", "", String(number ?? "—")), el("span", "", detail));
       const button = el("button");
       button.type = "button";
       button.tabIndex = -1;
-      button.setAttribute("aria-label", `Slide ${slide + 1}${detail ? `, ${detail}` : ""}`);
+      const name = number === null ? `Unnumbered slide on page ${pages[0] + 1}` : `Slide ${number}`;
+      button.setAttribute("aria-label", `${name}${detail ? `, ${detail}` : ""}`);
       if (slide === t.slide) button.setAttribute("aria-current", "true");
       button.append(thumb.canvas, (this.thumbLines.overview[slide] = el("i", "cmp")), cap);
       button.addEventListener("click", () => this.pick(slide));
@@ -1075,7 +1073,7 @@ export class Presenter {
   private openGoto(): void {
     const dialog = $<HTMLDialogElement>("goto");
     const input = $<HTMLInputElement>("goto-input");
-    const total = this.deck.slides.length;
+    const total = this.deck.numbers.at(-1)!;
     input.value = "";
     input.max = String(total);
     $("goto-total").textContent = `of ${total}`;
@@ -1083,7 +1081,7 @@ export class Presenter {
     dialog.querySelector("form")!.onsubmit = () => (submitted = true);
     dialog.onclose = () => {
       const n = Number.parseInt(input.value, 10);
-      if (submitted && n >= 1 && n <= total) this.go(this.talk.firstOf(n - 1));
+      if (submitted && n >= 1 && n <= total) this.go(this.talk.firstOf(this.deck.numbers.indexOf(n)));
     };
     dialog.showModal();
   }
